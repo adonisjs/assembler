@@ -146,7 +146,10 @@ export type InspectedFile = {
  *   },
  *   suites: [
  *     { name: 'unit', files: ['tests/unit/**\/*.spec.ts'] }
- *   ]
+ *   ],
+ *   directories: {
+ *     httpControllers: 'src/http/controllers'
+ *   }
  * }
  */
 export type AssemblerRcFile = {
@@ -174,6 +177,13 @@ export type AssemblerRcFile = {
     /** Glob pattern(s) for test files in this suite */
     files: string | string[]
   }[]
+
+  /**
+   * The directories of the application, as configured in the
+   * "adonisrc.ts" file. Assembler stores them, so that the hooks
+   * can read them from the options of the parent instance.
+   */
+  directories?: Record<string, string>
 }
 
 /**

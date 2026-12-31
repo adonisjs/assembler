@@ -9,7 +9,6 @@
 
 import dedent from 'dedent'
 import fs from 'node:fs/promises'
-import type tsStatic from 'typescript'
 import { cliui } from '@poppinss/cliui'
 import { fileURLToPath } from 'node:url'
 import type Hooks from '@poppinss/hooks'
@@ -67,7 +66,7 @@ export const SUPPORTED_PACKAGE_MANAGERS: {
  * The bundler class exposes the API to build an AdonisJS project.
  *
  * @example
- * const bundler = new Bundler(new URL('./'), ts, { hooks: [] })
+ * const bundler = new Bundler(new URL('./', import.meta.url), {})
  * const success = await bundler.bundle()
  */
 export class Bundler {
@@ -112,16 +111,12 @@ export class Bundler {
    */
   options: BundlerOptions
 
-  /**
-   * Create a new bundler instance
-   *
-   * @param cwd - The current working directory URL
-   * @param _ts - TypeScript module reference retained for backward compatibility
-   * @param options - Bundler configuration options
-   */
-  constructor(cwd: URL, _ts: typeof tsStatic, options: BundlerOptions) {
+  constructor(cwd: URL, options: BundlerOptions)
+  /** The TypeScript module is accepted for backward compatibility and never used. */
+  constructor(cwd: URL, _ts: unknown, options: BundlerOptions)
+  constructor(cwd: URL, ...args: [BundlerOptions] | [unknown, BundlerOptions]) {
     this.cwd = cwd
-    this.options = options
+    this.options = args.length === 1 ? args[0] : args[1]
     this.cwdPath = string.toUnixSlash(fileURLToPath(this.cwd))
   }
 
@@ -138,24 +133,6 @@ export class Bundler {
    */
   async #cleanupBuildDirectory(outDir: string) {
     await fs.rm(outDir, { recursive: true, force: true, maxRetries: 5 })
-  }
-
-  /**
-   * Runs tsc command to build the source.
-   */
-  async #runTsc(args: { outDir: string; project?: string }): Promise<boolean> {
-    try {
-      await run(this.cwd, {
-        stdio: 'inherit',
-        script: 'tsc',
-        scriptArgs: Object.entries(args).flatMap(([key, value]) =>
-          value ? [`--${key}`, value] : []
-        ),
-      })
-      return true
-    } catch {
-      return false
-    }
   }
 
   /**
@@ -231,8 +208,13 @@ export class Bundler {
   async bundle(
     stopOnError: boolean = true,
     client?: SupportedPackageManager,
-    options: { tsconfigPath?: string } = {}
+    options: { tsconfigPath?: string; compiler?: 'tsc' | 'tsrs' } = {}
   ): Promise<boolean> {
+    const { compiler = 'tsc' } = options
+    if (compiler !== 'tsc' && compiler !== 'tsrs') {
+      throw new Error(`Unsupported compiler "${compiler}". Expected "tsc" or "tsrs".`)
+    }
+
     this.packageManager = client ?? (await this.#detectPackageManager()) ?? 'npm'
 
     /**
@@ -271,19 +253,29 @@ export class Bundler {
     /**
      * Step 5: Build typescript source code
      */
-    this.ui.logger.info('compiling typescript source', { suffix: 'tsc' })
-    const buildCompleted = await this.#runTsc({
-      outDir,
-      project: options.tsconfigPath,
+    this.ui.logger.info('compiling typescript source', { suffix: compiler })
+    const result = await run(this.cwd, {
+      script: compiler,
+      scriptArgs: [
+        '--outDir',
+        outDir,
+        ...(options.tsconfigPath ? ['--project', options.tsconfigPath] : []),
+      ],
+      reject: false,
     })
-    await this.#createAceFile(outDir)
 
     /**
-     * Remove incomplete build directory when tsc build
-     * failed and stopOnError is set to true.
+     * Both tsc and tsrs use exit code 2 for diagnostics with output generated.
+     * Ignoring type errors cannot recover a failed launch or skipped emit.
      */
-    if (!buildCompleted && stopOnError) {
+    const emittedWithErrors = result.exitCode === 2
+    if (result.failed && (stopOnError || !emittedWithErrors)) {
       await this.#cleanupBuildDirectory(outDir)
+
+      if (!emittedWithErrors) {
+        this.ui.logger.error(result.shortMessage ?? `Failed to run ${compiler}`)
+        return false
+      }
 
       const instructions = this.ui
         .sticker()
@@ -306,6 +298,7 @@ export class Bundler {
     /**
      * Step 6: Copy meta files to the build directory
      */
+    await this.#createAceFile(outDir)
     const pkgFiles = [
       'package.json',
       ...SUPPORTED_PACKAGE_MANAGERS[this.packageManager].packageManagerFiles,

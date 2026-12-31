@@ -137,6 +137,7 @@ export function run(cwd: string | URL, options: Omit<RunScriptOptions, 'nodeArgs
     windowsHide: false,
     localDir: cwd,
     cwd,
+    reject: options.reject ?? true,
     buffer: false,
     stdio: options.stdio || 'inherit',
     env: {

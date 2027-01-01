@@ -18,7 +18,7 @@ import { Lang, parse, type SgNode } from '@ast-grep/napi'
 import picomatch, { type Matcher } from 'picomatch'
 
 import debug from './debug.ts'
-import { removeExtension } from './utils.ts'
+import { removeExtension } from './paths.ts'
 import { type RecursiveFileTree, type VirtualFileSystemOptions } from './types/common.ts'
 
 const BYPASS_FN = <T>(input: T) => input

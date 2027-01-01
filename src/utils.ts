@@ -328,17 +328,6 @@ export function memoize<T extends any[], Result>(
 }
 
 /**
- * Returns a boolean telling if the path value is a relative
- * path starting with "./" or "../"
- *
- * @param pathValue - The path string to check
- * @returns True if the path is relative, false otherwise
- */
-export function isRelative(pathValue: string) {
-  return pathValue.startsWith('./') || pathValue.startsWith('../')
-}
-
-/**
  * Imports a selected set of lazy hooks and creates an instance of the
  * Hooks class
  *
@@ -509,14 +498,4 @@ export function throttle<Args extends any[]>(
   }
 
   return throttled
-}
-
-/**
- * Removes the file extension from a file path
- *
- * @param filePath - The file path with extension
- * @returns The file path without extension
- */
-export function removeExtension(filePath: string) {
-  return filePath.substring(0, filePath.lastIndexOf('.'))
 }

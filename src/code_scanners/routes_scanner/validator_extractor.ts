@@ -12,7 +12,7 @@ import string from '@poppinss/utils/string'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import debug from '../../debug.ts'
-import { isRelative } from '../../utils.ts'
+import { isRelative } from '../../paths.ts'
 import { type VirtualFileSystem } from '../../virtual_file_system.ts'
 import { type ScannedController, type ScannedRoute } from '../../types/code_scanners.ts'
 import {

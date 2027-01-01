@@ -10,7 +10,7 @@
 import { join } from 'node:path'
 import { resolve } from 'import-meta-resolve'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { isRelative } from './utils.ts'
+import { isRelative } from './paths.ts'
 
 /**
  * Encapsulates the API to resolve import specifiers with the ability

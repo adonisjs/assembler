@@ -59,7 +59,7 @@ export class VirtualFileSystem {
   /**
    * LRU cache storing parsed AST nodes by file path with size limit
    */
-  #astCache: Cache<string, SgNode> = new Cache({ max: 60 })
+  #astCache: Cache<string, Promise<SgNode>> = new Cache({ max: 60 })
 
   /**
    * Matcher is defined when glob is defined via the options
@@ -230,16 +230,31 @@ export class VirtualFileSystem {
    */
   async get(filePath: string): Promise<SgNode> {
     const cached = this.#astCache.get(filePath)
+
     if (cached) {
       debug('returning AST nodes from cache "%s"', filePath)
+
       return cached
     }
 
-    const fileContents = await readFile(filePath, 'utf-8')
-    debug('parsing "%s" file to AST', filePath)
+    // Publish before awaiting so an invalidated read cannot repopulate the cache.
+    const pending = readFile(filePath, 'utf-8').then((contents) => {
+      debug('parsing "%s" file to AST', filePath)
 
-    this.#astCache.set(filePath, parse(Lang.TypeScript, fileContents).root())
-    return this.#astCache.get(filePath)!
+      return parse(Lang.TypeScript, contents).root()
+    })
+
+    this.#astCache.set(filePath, pending)
+
+    try {
+      return await pending
+    } catch (error) {
+      if (this.#astCache.get(filePath) === pending) {
+        this.#astCache.delete(filePath)
+      }
+
+      throw error
+    }
   }
 
   /**

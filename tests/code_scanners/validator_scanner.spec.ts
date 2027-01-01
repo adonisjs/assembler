@@ -82,6 +82,26 @@ test.group('Validator scanner', () => {
     assert.equal(second.validator?.import.value, 'after')
   })
 
+  test('discard a pending scan on {scope} invalidation')
+    .with([{ scope: 'file' }, { scope: 'global' }])
+    .run(async ({ assert, fs }, { scope }) => {
+      const scanner = new ValidatorScanner(fs.basePath)
+      const target = { path: join(fs.basePath, 'chat.ts'), specifier: '#chat', method: 'post' }
+      const write = (name: string) =>
+        fs.create(
+          'chat.ts',
+          `import ${name} from '#v'; export default class Chat { post({message}) { message.validateUsing(${name}) } }`
+        )
+      await write('before')
+      const pending = scanner.scanSocket(target)
+      scanner.invalidate(scope === 'file' ? target.path : undefined)
+      const first = await pending
+      assert.equal(first.validator?.name, 'before')
+      await write('after')
+      const second = await scanner.scanSocket(target)
+      assert.equal(second.validator?.name, 'after')
+    })
+
   test('scan the default instance handler: {source}')
     .with(
       [

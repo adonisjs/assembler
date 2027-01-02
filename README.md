@@ -139,21 +139,20 @@ await runner.run()
 The `Bundler` is used to create the production build of an AdonisJS application. The following steps are performed to generate the build.
 
 - Clean up the existing build directory.
-- Create JavaScript build using `tsc` (The TypeScript's official compiler).
+- Compile TypeScript to JavaScript with `tsc` (default) or `tsrs`.
 - Copy the `ace.js` file to the build folder. Since the ace file ends with the `.js` extension, it is not compiled by the TypeScript compiler.
 - Copy `package.json` and the **lock-file of the package manager** you are using to the `build` folder. This operation only supports `bun | npm | yarn | pnpm`. For other bundlers, you will have to copy the lock file manually.
 - The end.
 
 ### Usage
-You may import and use the `Bundler` as follows.
+Install `typescript` (5.x, 6.x or 7.1.x) as a development dependency to use `tsc`.
 
 ```ts
-import ts from 'typescript'
 import { Bundler } from '@adonisjs/assembler'
 
 const appRoot = new URL('./', import.meta.url)
 
-const bundler = new Bundler(appRoot, ts, {
+const bundler = new Bundler(appRoot, {
   /**
    * Metafiles to copy to the build folder
    */
@@ -164,7 +163,19 @@ const bundler = new Bundler(appRoot, ts, {
     }
   ],
 })
+
+await bundler.bundle()
 ```
+
+Existing calls to `new Bundler(appRoot, ts, options)` still work. Assembler runs the compiler executable and ignores the `ts` argument.
+
+To use `tsrs` instead, install `tsrs` 7.1 as a development dependency and select it when calling `bundle`. TypeScript remains a required peer so npm still installs `tsc` for existing projects.
+
+```ts
+await bundler.bundle(true, undefined, { compiler: 'tsrs' })
+```
+
+This option applies to the `Bundler` API. The `node ace build` command in `@adonisjs/core` 7.7.3 still requires `typescript` and runs `tsc`.
 
 ## Codemods
 Assembler also exports certain codemods to modify the source files of an AdonisJS project to configure packages.

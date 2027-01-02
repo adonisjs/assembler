@@ -8,8 +8,11 @@
  */
 
 import ts from 'typescript'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from '@japa/runner'
+import { mkdtemp } from 'node:fs/promises'
+import { FileSystem } from '@japa/file-system'
 import string from '@poppinss/utils/string'
 
 import { Bundler, SUPPORTED_PACKAGE_MANAGERS } from '../index.ts'
@@ -44,6 +47,47 @@ test.group('Bundler', () => {
     await assert.fileExists('tsconfig.json')
   })
 
+  test('reject an unknown compiler before cleaning the output directory', async ({
+    assert,
+    fs,
+  }) => {
+    await fs.createJson('tsconfig.json', { compilerOptions: { outDir: 'build' } })
+    await fs.create('build/index.js', 'previous build')
+    const bundler = new Bundler(fs.baseUrl, {})
+
+    await assert.rejects(
+      // @ts-expect-error JavaScript callers can pass an invalid compiler.
+      () => bundler.bundle(true, 'npm', { compiler: 'tsr' }),
+      /Unsupported compiler "tsr"/
+    )
+    await assert.fileExists('build/index.js')
+  })
+
+  test('fail and clean up when the compiler is missing, even when ignoring type errors', async ({
+    assert,
+    cleanup,
+  }) => {
+    // Isolate the app from both the checkout's node_modules/.bin and global compilers.
+    const app = new FileSystem(await mkdtemp(join(tmpdir(), 'assembler-')))
+    cleanup(() => app.cleanup())
+    const path = process.env.PATH
+    cleanup(() => {
+      process.env.PATH = path
+    })
+    process.env.PATH = ''
+
+    await app.createJson('tsconfig.json', { compilerOptions: { outDir: 'build' } })
+    await app.create('index.ts', 'export const value = 42')
+    const bundler = new Bundler(app.baseUrl, {
+      hooks: {
+        buildStarting: [async () => ({ default: () => app.create('build/asset.txt', 'asset') })],
+      },
+    })
+    bundler.ui.switchMode('raw')
+    assert.isFalse(await bundler.bundle(false, 'npm', { compiler: 'tsrs' }))
+    assert.isFalse(await app.exists('build'))
+  })
+
   test('should copy metafiles to the build directory', async ({ assert, fs }) => {
     await Promise.all([
       fs.create(
@@ -61,7 +105,7 @@ test.group('Bundler', () => {
       fs.create('resources/views/nested/baz.edge', ''),
     ])
 
-    const bundler = new Bundler(fs.baseUrl, ts, {
+    const bundler = new Bundler(fs.baseUrl, {
       suites: [],
       metaFiles: [
         {
@@ -378,73 +422,29 @@ test.group('Bundler', () => {
     await assert.fileContains('./build/index.js', 'export default function main() { }')
   })
 
-  test('do not build when there are type errors', async ({ assert, fs }) => {
-    await Promise.all([
-      fs.create(
-        'tsconfig.json',
-        JSON.stringify({
-          compilerOptions: {
-            outDir: 'build',
-            skipLibCheck: true,
-            target: 'ESNext',
-            module: 'NodeNext',
-            lib: ['ESNext'],
-          },
-        })
-      ),
-      fs.create('adonisrc.ts', 'export default {}'),
-      fs.create(
-        'index.ts',
-        `export default function main(mod: number) {
-        return mod.toUpperCase()
-      }`
-      ),
-      fs.createJson('package.json', {
-        type: 'module',
-      }),
-      fs.create('package-lock.json', '{}'),
+  test('handle type errors with stopOnError={stopOnError} and noEmitOnError={noEmitOnError}')
+    .with([
+      { stopOnError: true, noEmitOnError: false, success: false },
+      { stopOnError: true, noEmitOnError: true, success: false },
+      { stopOnError: false, noEmitOnError: false, success: true },
+      { stopOnError: false, noEmitOnError: true, success: false },
     ])
+    .run(async ({ assert, fs }, { stopOnError, noEmitOnError, success }) => {
+      await fs.createJson('tsconfig.json', {
+        compilerOptions: { outDir: 'build', noEmitOnError, skipLibCheck: true },
+      })
+      await fs.create('index.ts', 'export const value: number = "invalid"')
+      await fs.createJson('package.json', { type: 'module' })
 
-    const bundler = new Bundler(fs.baseUrl, ts, {})
-    bundler.ui.switchMode('raw')
-    await bundler.bundle(true, 'npm')
-
-    await assert.dirNotExists('./build')
-  })
-
-  test('create build when instructed to ignore ts error', async ({ assert, fs }) => {
-    await Promise.all([
-      fs.create(
-        'tsconfig.json',
-        JSON.stringify({
-          compilerOptions: {
-            outDir: 'build',
-            skipLibCheck: true,
-            target: 'ESNext',
-            module: 'NodeNext',
-            lib: ['ESNext'],
-          },
-        })
-      ),
-      fs.create('adonisrc.ts', 'export default {}'),
-      fs.create(
-        'index.ts',
-        `export default function main(mod: number) {
-        return mod.toUpperCase()
-      }`
-      ),
-      fs.createJson('package.json', {
-        type: 'module',
-      }),
-      fs.create('package-lock.json', '{}'),
-    ])
-
-    const bundler = new Bundler(fs.baseUrl, ts, {})
-    bundler.ui.switchMode('raw')
-    await bundler.bundle(false, 'npm')
-
-    await assert.dirExists('./build')
-  })
+      const bundler = new Bundler(fs.baseUrl, ts, {})
+      bundler.ui.switchMode('raw')
+      assert.strictEqual(await bundler.bundle(stopOnError, 'npm'), success)
+      if (success) {
+        await assert.fileExists('build/index.js')
+      } else {
+        await assert.dirNotExists('build')
+      }
+    })
 
   test('generator index file', async ({ assert, fs }) => {
     await Promise.all([

@@ -16,6 +16,7 @@
     ".": "./build/index.js",
     "./code_transformer": "./build/src/code_transformer/main.js",
     "./routes_scanner": "./build/src/code_scanners/routes_scanner/main.js",
+    "./validator_scanner": "./build/src/code_scanners/validator_scanner/main.js",
     "./index_generator": "./build/src/index_generator/main.js",
     "./helpers": "./build/src/helpers.js",
     "./types": "./build/src/types/main.js"
@@ -81,6 +82,7 @@
     "parse-imports": "^3.0.0",
     "picomatch": "^4.0.7",
     "pretty-hrtime": "^1.0.3",
+    "slashes": "^3.0.12",
     "tmp-cache": "^1.1.0",
     "ts-morph": "^28.0.0"
   },
@@ -111,6 +113,7 @@
       "./src/types/main.ts",
       "./src/helpers.ts",
       "./src/code_scanners/routes_scanner/main.ts",
+      "./src/code_scanners/validator_scanner/main.ts",
       "./src/index_generator/main.ts",
       "./src/code_transformer/main.ts"
     ],

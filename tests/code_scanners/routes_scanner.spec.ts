@@ -13,6 +13,148 @@ import string from '@poppinss/utils/string'
 import { RoutesScanner } from '../../src/code_scanners/routes_scanner/main.ts'
 
 test.group('Routes scanner', () => {
+  test('preserve the HTTP request type for {handler}')
+    .with(
+      [
+        'store(ctx) { const request = ctx.request; return request.validateUsing(v) }',
+        'store(ctx) { try { const { request } = ctx; return request.validateUsing(v) } catch {} }',
+        'store(ctx) { return run(() => { const { request } = ctx; return request.validateUsing(v) }) }',
+        'store(ctx) { var { request } = ctx; return request.tryValidateUsing(v) }',
+        'store() { const { request } = this.ctx; return request.validateUsing(v) }',
+        'store() { const { request } = HttpContext.getOrFail(); return request.validateUsing(v) }',
+        'store({ request }) { return run(() => { const { request } = HttpContext.getOrFail(); return request.validateUsing(v) }) }',
+        'store({ request }) { return run(() => { const { request } = this.ctx; return request.validateUsing(v) }) }',
+        'store({ request }) { return run(() => { const request = HttpContext.getOrFail().request; return request.validateUsing(v) }) }',
+        'store({ request }) { return run(() => { const request = this.ctx.request; return request.validateUsing(v) }) }',
+        'store({ request }) { const req = request; return req.tryValidateUsing(v) }',
+        'store() { return HttpContext.getOrFail().request.validateUsing(v) }',
+        'store({ request = fallback }) { return request.validateUsing(v) }',
+        'store({ request }) { return request.validateUsing(v!) }',
+        'store({ request }) { return request.validateUsing(<Schema>v) }',
+        'store({ request }) { return request.validateUsing(v as Schema) }',
+        'store({ request }) { return request.validateUsing(v satisfies Schema) }',
+        'store({ request }) { return client.validate({ data: request.all(), schema: v }) }',
+        'store({ request }) { return client.tryValidate({ schema, data: request.all() }) }',
+        'store({ request }) { return vine.validate({ schema: v, data: request.all() }) }',
+        'store({ request }) { return vine.tryValidate({ data: request.all(), schema }) }',
+      ]
+        .map((handler) => ({ handler, vineImport: `import vine from '#start/vine'` }))
+        .concat(
+          [
+            'store({ request }) { return vine.validate(request.all()) }',
+            `store({ request }) { return vine.validate({ schema: request.input('schema') }) }`,
+          ].map((handler) => ({
+            handler,
+            vineImport: `import { create as vine } from '#validators/users'`,
+          }))
+        )
+    )
+    .run(async ({ assert, fs }, { handler, vineImport }) => {
+      await fs.create(
+        'users.ts',
+        `
+        import client from '@vinejs/vine'
+        import { create as v, create as schema } from '#validators/users'
+        ${vineImport}
+        export default class Users { ${handler} }
+      `
+      )
+      const scanner = new RoutesScanner(fs.basePath, [])
+      scanner.pathsResolver.use(() => new URL('users.ts', fs.baseUrl).href)
+      await scanner.scan([
+        {
+          domain: 'root',
+          methods: ['POST'],
+          pattern: '/users',
+          tokens: [],
+          handler: { importExpression: `() => import('#controllers/users')`, method: 'store' },
+        },
+      ])
+      assert.equal(
+        scanner.getScannedRoutes()[0].request?.type,
+        "InferInput<(typeof import('#validators/users').create)>"
+      )
+    })
+
+  test('infer the request union from context, Vine and direct validation', async ({
+    assert,
+    fs,
+  }) => {
+    await fs.create(
+      'users.ts',
+      `
+      import vine from '@vinejs/vine'
+      import Base from '#controllers/base'
+      import { 'create\\u002duser' as createUser } from "#validators/user's"
+      import fallback, { update as edit } from '#validators/user'
+      export default class Users extends Base {
+        static create = vine.compile(schema)
+        protected static preview = vine.compile(previewSchema)
+        static get replace() { return vine.compile(replaceSchema) }
+        store(ctx) {
+          const { request } = ctx
+          if (flag) return fallback.validate(request.all())
+          if (other) return request.validateUsing(Users.create)
+          if (preview) return request.validateUsing(Users.preview)
+          if (replace) return request.validateUsing(Users.replace)
+          if (inherited) return vine.tryValidate({ schema: Users.inherited, data: request.all() })
+          if (create) return request.validateUsing(createUser)
+          return vine.validate({ schema: edit, data: request.all() })
+        }
+      }
+    `
+    )
+    const scanner = new RoutesScanner(fs.basePath, [])
+    scanner.pathsResolver.use(() => new URL('users.ts', fs.baseUrl).href)
+    await scanner.scan([
+      {
+        domain: 'root',
+        methods: ['POST'],
+        pattern: '/users',
+        tokens: [],
+        handler: { importExpression: `() => import('#controllers/users')`, method: 'store' },
+      },
+    ])
+    assert.equal(
+      scanner.getScannedRoutes()[0].request?.type,
+      [
+        "InferInput<(typeof import('#controllers/users').default)['create']>",
+        "InferInput<(typeof import('#controllers/users').default)['preview']>",
+        "InferInput<(typeof import('#controllers/users').default)['replace']>",
+        "InferInput<(typeof import('#controllers/users').default)['inherited']>",
+        `InferInput<(typeof import('#validators/user\\'s')["create-user"])>`,
+        "InferInput<(typeof import('#validators/user').update)>",
+        "InferInput<(typeof import('#validators/user').default)>",
+      ].join('|')
+    )
+  })
+
+  test('an empty validator override skips inference without emitting an empty type', async ({
+    assert,
+    fs,
+  }) => {
+    await fs.create(
+      'users.ts',
+      `import v from '#v'; export default class Users { store({request}) { request.validateUsing(v) } }`
+    )
+    const scanner = new RoutesScanner(fs.basePath, [])
+    scanner.pathsResolver.use(() => new URL('users.ts', fs.baseUrl).href)
+    scanner.extractValidators((route) => (route.pattern === '/skip' ? [] : undefined))
+    await scanner.scan(
+      ['/skip', '/infer'].map((pattern) => ({
+        domain: 'root',
+        methods: ['POST'],
+        pattern,
+        tokens: [],
+        handler: { importExpression: `() => import('#controllers/users')`, method: 'store' },
+      }))
+    )
+    assert.deepEqual(
+      scanner.getScannedRoutes().map((route) => route.request?.type),
+      [undefined, "InferInput<(typeof import('#v').default)>"]
+    )
+  })
+
   test('scan routes and infer their request and response types', async ({ assert, fs }) => {
     await fs.createJson('package.json', {
       imports: {

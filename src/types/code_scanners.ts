@@ -7,6 +7,36 @@
  * file that was distributed with this source code.
  */
 
+/** A method on the default export of a controller module. */
+export type ValidatorScanTarget = {
+  /** Absolute path of the controller source. */
+  path: string
+  /** Module specifier used to import the controller. */
+  specifier: string
+  method: string
+}
+
+/** A binding or expression that prevents unambiguous inference. */
+export type HttpValidatorDiagnostic = {
+  reason: 'shadowed' | 'unresolved'
+  expression: string
+}
+
+export type SocketValidatorDiagnostic =
+  HttpValidatorDiagnostic | { reason: 'multiple'; expression: string }
+
+/** HTTP keeps every resolved validator for the request union. */
+export type HttpValidatorScanResult = {
+  validators: ScannedValidator[]
+  diagnostics: HttpValidatorDiagnostic[]
+}
+
+export type SocketValidatorScanResult = {
+  /** Present only when one distinct validator resolves without diagnostics. */
+  validator?: ScannedValidator
+  diagnostics: SocketValidatorDiagnostic[]
+}
+
 /**
  * Represents a controller that has been scanned and analyzed by the routes scanner.
  * Contains metadata about the controller class and the specific method being called.

@@ -15,8 +15,8 @@ import StringBuilder from '@poppinss/utils/string_builder'
 
 import debug from '../../debug.ts'
 import { PathsResolver } from '../../paths_resolver.ts'
-import { extractValidators } from './validator_extractor.ts'
-import { VirtualFileSystem } from '../../virtual_file_system.ts'
+import { ValidatorScanner } from '../validator_scanner/main.ts'
+import { ValidatorReference } from '../validator_scanner/validator_reference.ts'
 import {
   type ScannedRoute,
   type RoutesListItem,
@@ -48,10 +48,6 @@ export class RoutesScanner {
    */
   #filter?: RoutesScannerFilterFn
 
-  /**
-   * The root of the application from where we will resolve
-   * paths.
-   */
   #appRoot: string
 
   /**
@@ -152,27 +148,13 @@ export class RoutesScanner {
    * @returns Request type definition or undefined
    */
   #prepareRequestTypes(route: ScannedRoute): ScannedRoute['request'] {
-    if (!route.validators) {
+    if (!route.validators?.length) {
       return
     }
 
-    const schemas = route.validators.reduce((result, validator) => {
-      const validatorExport =
-        validator.import.type === 'default'
-          ? '.default'
-          : validator.import.type === 'named'
-            ? `.${validator.import.value}`
-            : ''
-
-      const [, ...segments] = validator.name.split('.')
-      const namespace = segments.map((segment) => `['${segment}']`).join('')
-
-      result.push(
-        `InferInput<(typeof import('${validator.import.specifier}')${validatorExport})${namespace}>`
-      )
-
-      return result
-    }, [] as string[])
+    const schemas = route.validators.map(
+      (validator) => `InferInput<${new ValidatorReference(validator).typeExpression}>`
+    )
 
     return {
       type: schemas.join('|'),
@@ -248,12 +230,24 @@ export class RoutesScanner {
    *
    * @param route - The scanned route to set request type for
    * @param controller - The controller containing the route handler
-   * @param vfs - Virtual file system for analyzing controller code
    */
-  async #setRequest(route: ScannedRoute, controller: ScannedController, vfs: VirtualFileSystem) {
-    route.validators =
-      (await this.#extractValidators?.(route, controller, this)) ??
-      (await extractValidators(this.#appRoot, vfs, controller))
+  async #setRequest(route: ScannedRoute, controller: ScannedController, scanner: ValidatorScanner) {
+    route.validators = await this.#extractValidators?.(route, controller, this)
+
+    if (!route.validators) {
+      const { validators, diagnostics } = await scanner.scanHttp({
+        path: controller.path,
+        specifier: controller.import.specifier,
+        method: controller.method,
+      })
+
+      if (diagnostics.length) {
+        debug('Skipped validators in route "%s": %O', route.name, diagnostics)
+      }
+
+      route.validators = validators.length ? validators : undefined
+    }
+
     debug('computed route "%s" validators %O', route.name, route.validators)
 
     route.request =
@@ -293,13 +287,12 @@ export class RoutesScanner {
    * Extracts controller information, validators, and type information.
    *
    * @param route - The route with a controller handler
-   * @param vfs - Virtual file system for analyzing controller code
    */
   async #processRouteWithController(
     route: RoutesListItem & {
       handler: Exclude<RoutesListItem['handler'], Function>
     },
-    vfs: VirtualFileSystem
+    scanner: ValidatorScanner
   ) {
     /**
      * Process without controller, when importExpression is missing. This is
@@ -382,7 +375,7 @@ export class RoutesScanner {
       }
 
       if (!scannedRoute.request) {
-        await this.#setRequest(scannedRoute, controller, vfs)
+        await this.#setRequest(scannedRoute, controller, scanner)
       }
     }
   }
@@ -392,9 +385,8 @@ export class RoutesScanner {
    * the controller, request and response types.
    *
    * @param route - The route to process
-   * @param vfs - Virtual file system for analyzing controller code
    */
-  async #processRoute(route: RoutesListItem, vfs: VirtualFileSystem) {
+  async #processRoute(route: RoutesListItem, scanner: ValidatorScanner) {
     /**
      * Skip route when it has a name and also part of
      * skip array
@@ -417,7 +409,7 @@ export class RoutesScanner {
       route as RoutesListItem & {
         handler: Exclude<RoutesListItem['handler'], Function>
       },
-      vfs
+      scanner
     )
   }
 
@@ -514,13 +506,13 @@ export class RoutesScanner {
       return false
     }
 
-    const vfs = new VirtualFileSystem(this.#appRoot)
+    const scanner = new ValidatorScanner(this.#appRoot)
     for (let scannedRoute of controllerRoutes) {
       if (scannedRoute.controller) {
         debug('invalidating route %O', scannedRoute)
 
         await this.#setResponse(scannedRoute, scannedRoute.controller)
-        await this.#setRequest(scannedRoute, scannedRoute.controller, vfs)
+        await this.#setRequest(scannedRoute, scannedRoute.controller, scanner)
       }
     }
 
@@ -553,10 +545,10 @@ export class RoutesScanner {
    * @param routes - Array of route list items to scan
    */
   async scan(routes: RoutesListItem[]) {
-    const vfs = new VirtualFileSystem(this.#appRoot)
+    // Share parsed controllers within this batch, not for the lifetime of the dev server.
+    const scanner = new ValidatorScanner(this.#appRoot)
     for (const route of routes) {
-      await this.#processRoute(route, vfs)
+      await this.#processRoute(route, scanner)
     }
-    vfs.invalidate()
   }
 }
